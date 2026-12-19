@@ -256,34 +256,28 @@ export class Hole {
     this.walls = [];
     const r = this.r;
     const grp = groups(gPit(this.id), gFall(this.id));
-    // Bodenring: Quader, deren Innenkante tangential bei r liegt (überdecken nie das Lochinnere)
-    // breit genug für Objekte bis 2,2× Lochradius, die übers Loch ragen
-    const R = r * 5.6 + 3, nr = 40;
-    const halfT = R * Math.tan(Math.PI / nr) * 1.02;
-    for (let i = 0; i < nr; i++) {
-      const a = (i / nr) * Math.PI * 2;
-      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -a);
-      const mid = (r + R) / 2;
-      const cd = RAPIER.ColliderDesc.cuboid((R - r) / 2, 0.5, halfT)
-        .setTranslation(Math.cos(a) * mid, -0.5, Math.sin(a) * mid)
-        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-        // reibungsfrei, damit der mitfahrende Ring keine Objekte mitschleift
-        .setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-        .setCollisionGroups(grp);
-      this.walls.push(this.physics.createCollider(cd, this.body));
-    }
-    const depth = this.depth + 4, th = 0.6, n = 24;
-    const half = (r + th * 2) * Math.tan(Math.PI / n) * 1.1;
+    // Bodenring (r .. R) und Grubenwand als je EIN Dreiecksnetz statt 64 Quader: gleiche Form, aber nur ein
+    // Kontaktpaar pro Objekt (die breiten, gedrehten Ringquader überlappten mit ihren Hüllboxen fast alles ringsum).
+    // Ring breit genug für Objekte bis 2,2× Lochradius, die übers Loch ragen. Kanten liegen tangential bei r.
+    const R = r * 5.6 + 3, n = 40;
+    const ri = r / Math.cos(Math.PI / n);
+    const ring = new Float32Array(n * 6), ringIdx = new Uint32Array(n * 6);
+    const pit = new Float32Array(n * 6), pitIdx = new Uint32Array(n * 6);
+    const depth = this.depth + 4;
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2;
-      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -a);
-      const cd = RAPIER.ColliderDesc.cuboid(th, depth / 2, half)
-        .setTranslation(Math.cos(a) * (r + th), -depth / 2 - 0.08, Math.sin(a) * (r + th))
-        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-        .setFriction(0.3)
-        .setCollisionGroups(grp);
-      this.walls.push(this.physics.createCollider(cd, this.body));
+      const a = (i / n) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+      ring.set([c * ri, 0, sn * ri, c * R, 0, sn * R], i * 6);
+      pit.set([c * ri, 0, sn * ri, c * ri, -depth, sn * ri], i * 6);
+      const j = (i + 1) % n, I0 = i * 2, O0 = I0 + 1, I1 = j * 2, O1 = I1 + 1;
+      // Normalen: Ring nach oben, Grubenwand nach innen (ohne FIX_INTERNAL_EDGES: damit rutschten zu große Objekte durch)
+      ringIdx.set([I0, O1, O0, I0, I1, O1], i * 6);
+      pitIdx.set([I0, O0, I1, I1, O0, O1], i * 6);
     }
+    // Ring reibungsfrei, damit er beim Mitfahren keine Objekte mitschleift
+    this.walls.push(this.physics.createCollider(RAPIER.ColliderDesc.trimesh(ring, ringIdx)
+      .setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(grp), this.body));
+    this.walls.push(this.physics.createCollider(RAPIER.ColliderDesc.trimesh(pit, pitIdx)
+      .setFriction(0.3).setCollisionGroups(grp), this.body));
     this.builtR = r;
   }
 

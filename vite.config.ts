@@ -24,7 +24,7 @@ function serviceWorker(): Plugin {
 
 // Netz-Kennung: nur Spieler mit identischer Spiellogik (gleiche Stadt aus gleichem Seed) treffen sich
 const netId = createHash('sha1')
-  .update(['city', 'objects', 'world', 'hole', 'game', 'net'].map((f) => readFileSync(`src/${f}.ts`, 'utf8')).join())
+  .update(['city', 'maps', 'objects', 'world', 'hole', 'game', 'net'].map((f) => readFileSync(`src/${f}.ts`, 'utf8')).join())
   .digest('hex').slice(0, 10);
 
 export default defineConfig({

@@ -2,6 +2,15 @@
 
 Ein Arcade-Spiel als installierbare PWA: Du steuerst ein schwarzes Loch durch eine Low-Poly-Stadt, verschlingst alles, was hineinpasst, wächst und frisst am Ende die anderen Löcher. Eine Runde dauert 3 Minuten.
 
+## Karten
+Jede Runde spielt auf einer zufälligen Karte (nie zweimal hintereinander dieselbe), alle 284 × 284 groß:
+**Stadt**, **Paris** (Eiffelturm in der Mitte, Seine, Triumphbogen), **Manhattan** (Hochhäuser, Taxis, Central Park, Art-déco-Turm),
+**Venedig** (Kanäle mit Gondeln, Canal Grande, Markusplatz mit Campanile) und **Frankfurt** (Main, Bankenviertel, Römerberg).
+Im Battle übernimmt, wer einsteigt, die Karte des Hosts.
+
+Zum Testen eine Karte fest per Link starten: `?map=stadt|paris|manhattan|venedig|frankfurt`,
+z. B. `http://localhost:5173/?map=paris`. Mit festem Link tritt man nur Runden auf genau dieser Karte bei.
+
 ```bash
 npm install
 npm run dev       # Entwicklung (http://localhost:5173)
@@ -27,7 +36,8 @@ npm run preview   # Build lokal testen (PWA/Offline nur hier)
 | Datei | Inhalt |
 |---|---|
 | `src/objects.ts` | Objektkatalog (Geometrien, Collider, Punkte), Materialien/Shader |
-| `src/city.ts` | prozeduraler Stadtgenerator + Bodentextur |
+| `src/city.ts` | prozeduraler Stadtgenerator (Straßenraster, Flüsse, Kanäle) + Bodentextur |
+| `src/maps.ts` | Kartendefinitionen: Raster, Farben, Gebäudesätze, Verkehr, Wahrzeichen |
 | `src/world.ts` | Physikwelt, Objektzustand, Verkehr, Instanz-Sync |
 | `src/hole.ts` | Loch: Level/Wachstum, Grubenwände, Darstellung |
 | `src/game.ts` | Spielschleife, Kamera, Eingabe, Bot-KI, HUD |

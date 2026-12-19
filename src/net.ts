@@ -2,6 +2,7 @@ import { joinRoom } from 'trystero';
 import { Mqtt } from './mqtt';
 import { SHIELD, type Game } from './game';
 import { cleanName, type Hole } from './hole';
+import { FORCED_MAP } from './config';
 
 /**
  * Unsichtbarer Mehrspieler über WebRTC (Trystero, Signaling über öffentliche Nostr-Relays).
@@ -24,12 +25,12 @@ export interface HoleInfo {
 export interface Welcome {
   /** Kennung der Runde (bleibt beim Host-Wechsel gleich) */
   rid: string;
-  seed: number; left: number; cd: number; slot: number; host: string;
+  seed: number; map: string; left: number; cd: number; slot: number; host: string;
   holes: HoleInfo[];
   /** Bitmaske der gefressenen Objekte (Base64) */
   dead: string;
 }
-interface Presence { st: 'idle' | 'host' | 'client'; rid?: string; left?: number; free?: number; n?: number; at?: number }
+interface Presence { st: 'idle' | 'host' | 'client'; rid?: string; map?: string; left?: number; free?: number; n?: number; at?: number }
 /** Ereignisse vom Host: gefressen, Loch gefressen, Besitzerwechsel, Rundenende */
 type Ev =
   | ['e', number, number, number]
@@ -211,7 +212,7 @@ export class Net {
   private presence(): Presence {
     const g = this.game;
     if (this.role === 'host' && g.running) {
-      return { st: 'host', rid: this.rid, left: r2(g.timeLeft), free: g.holes.filter((h) => h.alive && !h.peer && h.ctrl === 'ai').length, n: this.humans().length + 1 };
+      return { st: 'host', rid: this.rid, map: g.world.mapId, left: r2(g.timeLeft), free: g.holes.filter((h) => h.alive && !h.peer && h.ctrl === 'ai').length, n: this.humans().length + 1 };
     }
     return { st: this.role === 'client' ? 'client' : 'idle' };
   }
@@ -266,7 +267,7 @@ export class Net {
 
   /** Runden, in die man einsteigen kann (meiste Spieler, dann meiste Restzeit zuerst) */
   private openHosts(): [string, Presence][] {
-    return [...this.peers].filter(([id, { p }]) => this.alive(id) && p.st === 'host' && !this.done.has(String(p.rid)) && this.leftOf(p) > 45 && (Number(p.free) || 0) > 0)
+    return [...this.peers].filter(([id, { p }]) => this.alive(id) && p.st === 'host' && (!FORCED_MAP || p.map === FORCED_MAP) && !this.done.has(String(p.rid)) && this.leftOf(p) > 45 && (Number(p.free) || 0) > 0)
       .map(([id, { p }]) => [id, p] as [string, Presence])
       .sort((a, b) => (Number(b[1].n) || 0) - (Number(a[1].n) || 0) || this.leftOf(b[1]) - this.leftOf(a[1]));
   }
@@ -276,7 +277,7 @@ export class Net {
     return [`Version ${APP.slice(-10)}  ich ${this.self.slice(0, 6)}  Rolle ${this.role}${this.host ? ' → ' + this.host.slice(0, 6) : ''}`,
       `direkt: ${this.room ? Object.keys(this.room.getPeers()).length : '–'}  MQTT: ${this.mq.filter((m) => m.ready).length}/${this.mq.length}`,
       ...[...this.peers].filter(([id]) => this.alive(id)).map(([id, { p }]) =>
-        `  ${id.slice(0, 6)} ${p.st}${p.st === 'host' ? ` ${Math.round(this.leftOf(p))}s frei ${p.free} Spieler ${p.n}` : ''} via ${this.rtcUp(id) ? 'WebRTC' : 'MQTT'}`),
+        `  ${id.slice(0, 6)} ${p.st}${p.st === 'host' ? ` ${p.map ?? '?'} ${Math.round(this.leftOf(p))}s frei ${p.free} Spieler ${p.n}` : ''} via ${this.rtcUp(id) ? 'WebRTC' : 'MQTT'}`),
     ].join('\n');
   }
 
@@ -308,7 +309,7 @@ export class Net {
     this.emit(['id', h.id, name, color, peerId]);
     this.flush();
     return {
-      rid: this.rid, seed: g.world.seed, left: g.timeLeft, cd: g.countdown, slot: h.id, host: this.self,
+      rid: this.rid, seed: g.world.seed, map: g.world.mapId, left: g.timeLeft, cd: g.countdown, slot: h.id, host: this.self,
       holes: g.holes.map((o) => ({
         name: o.name, color: o.color, peer: o.peer, level: o.level, xp: o.xp, score: o.score, kills: o.kills,
         alive: o.alive, x: r2(o.x), z: r2(o.z), shield: r2(o.shield),

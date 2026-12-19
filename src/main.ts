@@ -1,5 +1,5 @@
 import './style.css';
-import { MODE_NAMES, starsFor, escapeHtml, type Mode } from './config';
+import { MODE_NAMES, MAP_NAMES, FORCED_MAP, starsFor, escapeHtml, type Mode } from './config';
 import type { Game } from './game';
 import type { Welcome } from './net';
 
@@ -32,6 +32,8 @@ document.querySelectorAll<HTMLButtonElement>('.mode').forEach((b) => {
   };
 });
 showBest();
+// Testlink ?map=paris: feste Karte statt Zufall
+if (FORCED_MAP) { $('mapinfo').textContent = `Karte fest: ${MAP_NAMES[FORCED_MAP]}`; $('mapinfo').classList.remove('hidden'); }
 
 // Ton
 let muted = store.get('muted') === '1';

@@ -10,3 +10,16 @@ export const starsFor = (p: number) => STAR_STEPS.filter((s) => p >= s).length;
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
+
+/** Karten – eine wird pro Runde zufällig gewählt; zum Testen fest per ?map=paris */
+export const MAP_NAMES = { stadt: 'Stadt', paris: 'Paris', manhattan: 'Manhattan', venedig: 'Venedig', frankfurt: 'Frankfurt' } as const;
+export type MapId = keyof typeof MAP_NAMES;
+export const MAP_IDS = Object.keys(MAP_NAMES) as MapId[];
+const MAP_ALIAS: Record<string, MapId> = { city: 'stadt', nyc: 'manhattan', newyork: 'manhattan', venice: 'venedig', venezia: 'venedig', ffm: 'frankfurt' };
+/** gültige Karten-ID oder null */
+export function mapId(v: unknown): MapId | null {
+  const s = String(v ?? '').trim().toLowerCase();
+  return (MAP_IDS as string[]).includes(s) ? (s as MapId) : MAP_ALIAS[s] ?? null;
+}
+/** per Link erzwungene Karte (?map=…) */
+export const FORCED_MAP = mapId(new URLSearchParams(location.search).get('map'));

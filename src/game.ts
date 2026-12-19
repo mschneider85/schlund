@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import { World, MAX_HOLES, type Obj } from './world';
 import { Hole, cleanName, cleanColor } from './hole';
-import { HALF, ROADS } from './city';
 import { Sfx } from './sfx';
-import { xray } from './objects';
-import { SKINS, STAR_STEPS, starsFor, escapeHtml, type Mode } from './config';
+import { xray, BLACK_Y } from './objects';
+import { SKINS, STAR_STEPS, starsFor, escapeHtml, MAP_IDS, MAP_NAMES, FORCED_MAP, mapId, type Mode, type MapId } from './config';
 import type { Net, Welcome, Ev, State } from './net';
 
 export const ROUND_TIME = 180;
 /** Schutzzeit nach Start/Einstieg: so lange kann ein Loch nicht gefressen werden */
 export const SHIELD = 10;
+/** obere Schranke für die Annäherungsgeschwindigkeit Loch ↔ Objekt (Einheiten/s) – fürs seltener Prüfen */
+const CLOSE = 40;
 
 export interface Result {
   mode: Mode;
@@ -20,6 +21,9 @@ export interface Result {
   table: Hole[];
   eliminated: boolean;
 }
+const QUAY_MAT = new THREE.MeshLambertMaterial({ color: 0xcfc6b4 });
+const CAP_MAT = new THREE.MeshLambertMaterial({ color: 0xe9e2d2 });
+const GLINT_MAT = new THREE.MeshBasicMaterial({ color: 0x9fd6f5, transparent: true, opacity: 0.6 });
 const BOT_NAMES = ['Gulpi', 'NomNom', 'Krater', 'Vortex', 'Mampfred', 'Abgrund', 'Strudel', 'Bodenlos', 'Schlucki', 'Tiefgang', 'Blackie', 'Gully'];
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -55,6 +59,8 @@ export class Game {
   holes: Hole[] = [];
   player!: Hole;
   ground!: THREE.Mesh;
+  private edge = new THREE.Group();
+  private edgeHalf = 0;
   holeUniforms = Array.from({ length: MAX_HOLES }, () => new THREE.Vector4());
   sfx = new Sfx();
   /** Mehrspieler (null, solange nicht geladen) */
@@ -103,31 +109,46 @@ export class Game {
       groundMaterial(this.holeUniforms, { color: 0x3f9fd8 }));
     water.position.y = -1.2;
     this.scene.add(water);
-    // Kaimauer an der Inselkante
-    const quayMat = new THREE.MeshLambertMaterial({ color: 0xcfc6b4 });
-    const capMat = new THREE.MeshLambertMaterial({ color: 0xe9e2d2 });
-    for (const [x, z, w, d] of [[0, -HALF, HALF * 2 + 1.2, 0.6], [0, HALF, HALF * 2 + 1.2, 0.6], [-HALF, 0, 0.6, HALF * 2], [HALF, 0, 0.6, HALF * 2]]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 1.5, d), quayMat);
-      wall.position.set(x, -0.74, z);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.25, d + 0.2), capMat);
-      cap.position.set(x, 0.1, z);
-      cap.castShadow = true;
-      this.scene.add(wall, cap);
-    }
-    // ein paar Wellen-Glanzlichter auf dem Wasser
-    const glint = new THREE.MeshBasicMaterial({ color: 0x9fd6f5, transparent: true, opacity: 0.6 });
-    const gGeo = new THREE.PlaneGeometry(3, 0.25).rotateX(-Math.PI / 2);
-    for (let i = 0; i < 160; i++) {
-      const a = Math.random() * Math.PI * 2, r = HALF + 6 + Math.random() * 160;
-      const m = new THREE.Mesh(gGeo, glint);
-      m.position.set(Math.cos(a) * r * 1.1, -1.18, Math.sin(a) * r * 1.1);
-      if (Math.abs(m.position.x) < HALF + 3 && Math.abs(m.position.z) < HALF + 3) continue;
-      m.scale.x = 0.5 + Math.random();
-      this.scene.add(m);
-    }
+    this.scene.add(this.edge);
     addEventListener('resize', () => this.resize());
     this.resize();
     this.bindInput();
+  }
+
+  /** Kaimauer an der Inselkante + Glanzlichter auf dem Wasser (abhängig von der Kartengröße) */
+  private buildEdge(HALF: number) {
+    if (this.edgeHalf === HALF) return;
+    this.edgeHalf = HALF;
+    for (const c of [...this.edge.children]) { this.edge.remove(c); (c as THREE.Mesh).geometry.dispose(); }
+    for (const [x, z, w, d] of [[0, -HALF, HALF * 2 + 1.2, 0.6], [0, HALF, HALF * 2 + 1.2, 0.6], [-HALF, 0, 0.6, HALF * 2], [HALF, 0, 0.6, HALF * 2]]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 1.5, d), QUAY_MAT);
+      wall.position.set(x, -0.74, z);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.25, d + 0.2), CAP_MAT);
+      cap.position.set(x, 0.1, z);
+      cap.castShadow = true;
+      this.edge.add(wall, cap);
+    }
+    for (let i = 0; i < 200; i++) {
+      const a = Math.random() * Math.PI * 2, r = HALF + 6 + Math.random() * 180;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 0.25).rotateX(-Math.PI / 2), GLINT_MAT);
+      m.position.set(Math.cos(a) * r * 1.1, -1.18, Math.sin(a) * r * 1.1);
+      if (Math.abs(m.position.x) < HALF + 3 && Math.abs(m.position.z) < HALF + 3) continue;
+      m.scale.x = 0.5 + Math.random();
+      this.edge.add(m);
+    }
+  }
+
+  /** halbe Kantenlänge der aktuellen Karte */
+  get half() { return this.world.layout.half; }
+
+  /** Karte der nächsten Runde: vom Host vorgegeben, per Link erzwungen, sonst zufällig (nicht zweimal dieselbe) */
+  private chooseMap(w?: Welcome): MapId {
+    const fromHost = w && mapId(w.map);
+    if (fromHost) return fromHost;
+    if (FORCED_MAP) return FORCED_MAP;
+    const prev = this.world?.mapId;
+    const pool = MAP_IDS.filter((m) => m !== prev);
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
   resize() {
@@ -143,12 +164,16 @@ export class Game {
     this.menuPaused = false;
     if (this.world) {
       this.scene.remove(this.world.group, this.ground);
+      this.ground.geometry.dispose();
+      (this.ground.material as THREE.Material).dispose();
       for (const h of this.holes) h.dispose(this.scene);
       this.world.dispose();
     }
     const seed = w ? w.seed : (Math.random() * 1e9) | 0;
-    this.world = new World(seed);
+    this.world = new World(seed, this.chooseMap(w));
     this.scene.add(this.world.group);
+    const HALF = this.half;
+    this.buildEdge(HALF);
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(-Math.PI / 2), groundMaterial(this.holeUniforms, { map: this.world.groundTex }));
     this.ground.receiveShadow = true;
     this.scene.add(this.ground);
@@ -200,12 +225,12 @@ export class Game {
 
   /** Spawn auf einer Straße, weit weg von großen Löchern */
   spawnPoint(self: Hole): [number, number] {
-    const roads = ROADS;
+    const { vx, hz, half } = this.world.layout;
     let best: [number, number] = [0, 0], bestD = -1;
     for (let k = 0; k < 20; k++) {
-      const along = (Math.random() * 2 - 1) * (HALF - 10);
-      const c = roads[(Math.random() * roads.length) | 0];
-      const p: [number, number] = Math.random() < 0.5 ? [along, c] : [c, along];
+      const along = (Math.random() * 2 - 1) * (half - 10);
+      const i = (Math.random() * (vx.length + hz.length)) | 0;
+      const p: [number, number] = i < vx.length ? [vx[i], along] : [along, hz[i - vx.length]];
       let d = 1e9;
       for (const h of this.holes) if (h !== self && h.alive) d = Math.min(d, Math.hypot(h.x - p[0], h.z - p[1]) - h.r * 2);
       if (d > bestD) { bestD = d; best = p; }
@@ -219,6 +244,7 @@ export class Game {
     this.sfx.resume();
     this.sfx.tick(false);
     this.showCount(String(Math.ceil(cd)));
+    this.toast('📍 ' + MAP_NAMES[this.world.mapId]);
   }
 
   private showCount(txt: string) {
@@ -319,7 +345,7 @@ export class Game {
     if (target !== h.aiTarget) { h.aiTarget = target; h.aiSince = this.t; }
     else if (target && this.t - h.aiSince > 2.5) { h.aiIgnore.set(target, this.t + 8); h.aiTarget = null; }
     if (best > 0) { h.tx = bx; h.tz = bz; }
-    else if (Math.hypot(h.tx - h.x, h.tz - h.z) < 3) { h.tx = (Math.random() * 2 - 1) * HALF * 0.8; h.tz = (Math.random() * 2 - 1) * HALF * 0.8; }
+    else if (Math.hypot(h.tx - h.x, h.tz - h.z) < 3) { h.tx = (Math.random() * 2 - 1) * this.half * 0.8; h.tz = (Math.random() * 2 - 1) * this.half * 0.8; }
     this.steer(h);
   }
 
@@ -334,13 +360,25 @@ export class Game {
   /** auth = dieses Gerät entscheidet (offline/Host). Als Client nur Optik: Punkte kommen vom Host. */
   private swallow(dt: number, auth = true) {
     const w = this.world;
+    // Brücke unter ihnen eingestürzt: fallen lassen (dem nächsten Loch zugeordnet)
+    for (const o of w.stranded) {
+      if (!o.alive || o.body) continue;
+      let best: Hole | null = null, bd = Infinity;
+      for (const h of this.holes) {
+        const d = h.alive ? Math.hypot(h.x - o.x, h.z - o.z) : Infinity;
+        if (d < bd) { bd = d; best = h; }
+      }
+      if (best) w.activate(o, best.id);
+    }
+    w.stranded.length = 0;
     for (const o of w.objs) {
       if (!o.alive) continue;
       const ro = o.type.ro;
       if (o.falling >= 0) {
         const h = this.holes[o.falling];
         if (!h.alive) { if (o.y < -0.5) w.remove(o); else w.deactivate(o); continue; }
-        if (o.y < h.killY) { if (auth) this.eat(h, o); else w.remove(o); continue; }
+        // gefressen, sobald es ganz im dunklen Schacht verschwunden ist (spart lange Physik-Fallstrecken)
+        if (o.y + o.type.reach < BLACK_Y || o.y < h.killY) { if (auth) this.eat(h, o); else w.remove(o); continue; }
         // Loch ist weitergezogen und das Objekt steht noch oben -> wieder einfrieren
         const dx = o.x - h.x, dz = o.z - h.z, lim = h.r + ro + 2.5;
         if (o.y > -0.2 && dx * dx + dz * dz > lim * lim) w.deactivate(o);
@@ -349,18 +387,24 @@ export class Game {
       // Objekte in Lochnähe werden physikalisch. Zu große (bis 2,2× Radius) erst, wenn sie übers Loch
       // ragen: sie kippeln, verkeilen sich und fallen, sobald das Loch groß genug ist.
       // Alles andere in Lochnähe wird ein festes Hindernis, damit Fallendes nicht hindurchrutscht.
-      let near = false, act = false;
+      // weit weg von allen Löchern: erst später wieder prüfen (Löcher und Verkehr sind langsamer als CLOSE)
+      if (o.chk !== undefined && o.chk > this.t) continue;
+      let near = false, act = false, slack = Infinity;
       for (const h of this.holes) {
         if (!h.alive) continue;
         const dx = o.x - h.x, dz = o.z - h.z, d2 = dx * dx + dz * dz;
-        if (ro <= h.r * 2.2) {
-          const lim = ro > h.r * 1.25 ? h.r + ro * 0.35 : h.r + ro + 0.6;
-          if (d2 < lim * lim) { w.activate(o, h.id); act = true; break; }
+        // Brücken erst, wenn das Loch sie ganz schlucken kann (vorher wäre der Verkehr darauf gestört)
+        if (o.type.bridge ? ro <= h.r * 0.95 : ro <= h.r * 2.2) {
+          const lim = ro > h.r * 1.25 || o.type.bridge ? h.r + ro * 0.35 : h.r + ro + 0.6;
+          // wer auf einer (heilen) Brücke steht, fällt nicht ins Loch darunter
+          if (d2 < lim * lim && (o.type.floats || o.type.bridge || w.deckAt(o.x, o.z) === 0)) { w.activate(o, h.id); act = true; break; }
         }
         const nl = h.r * 1.3 + ro + 4;
         if (d2 < nl * nl) near = true;
+        else slack = Math.min(slack, Math.sqrt(d2) - nl);
       }
       if (!act) w.setNear(o, near);
+      o.chk = near || act ? undefined : this.t + Math.min(0.5, slack / CLOSE);
     }
     if (!auth) return;
     // Löcher fressen Löcher
@@ -512,14 +556,14 @@ export class Game {
         if (now > 0) { this.showCount(String(now)); this.sfx.tick(false); }
         else { this.showCount('LOS!'); this.sfx.tick(true); }
       }
-      for (const h of this.holes) h.update(dt, HALF, true);
+      for (const h of this.holes) h.update(dt, this.half, true);
       this.world.updateMovers(dt, this.t);
       this.world.sync();
     } else if (this.running) {
       this.timeLeft -= dt;
       this.readInput();
       for (const h of this.holes) if (h.ctrl === 'ai' && h.alive) this.think(h, dt);
-      for (const h of this.holes) h.update(dt, HALF);
+      for (const h of this.holes) h.update(dt, this.half);
       this.world.updateMovers(dt, this.t);
       // Physik mit festem Zeitschritt
       this.acc += dt;
@@ -534,7 +578,7 @@ export class Game {
       if (this.timeLeft <= 0) this.finish();
     } else if (this.world) {
       // Menü-Hintergrund: Bots spielen weiter, langsamer Kameraschwenk
-      for (const h of this.holes) { if (!h.isPlayer && h.alive) this.think(h, dt); h.update(dt, HALF); }
+      for (const h of this.holes) { if (!h.isPlayer && h.alive) this.think(h, dt); h.update(dt, this.half); }
       this.world.updateMovers(dt, this.t);
       this.world.suction(this.holes, 1 / 60);
       this.world.physics.step();
@@ -557,6 +601,7 @@ export class Game {
       this.holeUniforms[i].set(h?.x ?? 0, h?.z ?? 0, h?.r ?? 0, h?.visible ? 1 : 0);
     }
     this.updateCamera(dt);
+    this.world.cull(this.viewRect());
     this.updateXray();
     this.renderer.render(this.scene, this.camera);
     this.updateHud(dt);
@@ -575,7 +620,7 @@ export class Game {
       this.player.dirX = this.player.dirZ = 0;
     } else this.readInput();
     this.timeLeft -= dt;
-    for (const h of this.holes) h.update(dt, HALF);
+    for (const h of this.holes) h.update(dt, this.half);
     this.world.stepNetMovers(dt, this.t, performance.now() / 1000);
     this.acc += dt;
     let steps = 0;
@@ -588,6 +633,27 @@ export class Game {
     this.swallow(dt, false);
     // Host meldet das Ende; falls er dabei verloren ging, nicht ewig weiterlaufen
     if (this.timeLeft < -3) this.finish();
+  }
+
+  private _ray = new THREE.Vector3();
+  /**
+   * Bodenausschnitt, den die Kamera sieht: Bildecken auf Bodenhöhe und auf Höhe der höchsten Gebäude
+   * geschnitten, plus Rand für Schatten. null = Horizont sichtbar, dann nicht beschneiden.
+   */
+  private viewRect() {
+    const c = this.camera.position, r = this._ray;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const y of [0, Math.min(60, c.y - 1)]) for (const [nx, ny] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      r.set(nx, ny, 0.5).unproject(this.camera).sub(c);
+      if (r.y > -0.02) return null;
+      const t = (y - c.y) / r.y;
+      if (t < 0) continue;
+      const x = c.x + r.x * t, z = c.z + r.z * t;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+    }
+    // Rand für Objekte am Bildrand; die Sonne steht bei -x/+z, von dort fallen Schatten hoher Gebäude herein
+    const m = 12;
+    return { x0: x0 - m - 26, z0: z0 - m, x1: x1 + m, z1: z1 + m + 22 };
   }
 
   private snapCamera() { this.updateCamera(1, true); }
